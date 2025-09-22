@@ -1,0 +1,264 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'package:ptt_test/models/device_config.dart';
+import 'package:ptt_test/utils/talker.dart';
+
+class WalkieFleetService {
+  static const String _serverUrl = 'ws://wfleet-inline.a505.ru:9997';
+  static const String _login = 'user7';
+  static const String _password = 'user7';
+  
+  WebSocket? _webSocket;
+  bool _isConnected = false;
+  final Talker _talker = Talker();
+  
+  // Callbacks для обработки различных событий
+  Function(Map<String, dynamic>)? onServerConfigReceived;
+  Function(Map<String, dynamic>)? onConfigServerResponseAck;
+  Function(Map<String, dynamic>)? onConfigServerResponseNack;
+  Function(Map<String, dynamic>)? onLoginResponse;
+  Function(Map<String, dynamic>)? onDeviceContext;
+  Function(String)? onConnectionStatusChanged;
+  
+  bool get isConnected => _isConnected;
+  
+  // Генерация случайного SSRC
+  int _generateSsrc() {
+    final random = Random();
+    return random.nextInt(0xFFFFFFFF);
+  }
+  
+  // Генерация случайного SessionID в формате Base64
+  String _generateSessionId() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (i) => random.nextInt(256));
+    return base64Encode(bytes);
+  }
+  
+  // Генерация Device ID в формате Base64
+  String _generateDeviceId() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (i) => random.nextInt(256));
+    return base64Encode(bytes);
+  }
+  
+  // Создание конфигурации устройства
+  DeviceConfig _createDeviceConfig(int ssrc, int voipPort) {
+    final deviceData = DeviceData(
+      sessionID: _generateSessionId(),
+      id: _generateDeviceId(),
+      deviceDescription: 'MANUFACTURER=Flutter;MODEL=PTT_APP;SERIAL=12345;OSVERSION=1.0',
+      login: _login,
+      avatarHash: '',
+      statusID: 'AAAAAAAAAAAAAAAAAAAAAA==',
+    );
+    
+    return DeviceConfig(
+      messageID: 'DEVICE_CONFIG',
+      ssrc: ssrc,
+      appName: 'FlutterPTT',
+      versionName: '1.0.0',
+      versionCode: 1,
+      audioCodec: 2, // ULAW
+      voiceOverTcp: true,
+      password: _password,
+      deviceData: deviceData,
+    );
+  }
+  
+  // Подключение к серверу
+  Future<void> connect() async {
+    try {
+      _talker.info('Подключение к серверу: $_serverUrl');
+      onConnectionStatusChanged?.call('Подключение...');
+      
+      _webSocket = await WebSocket.connect(_serverUrl);
+      _isConnected = true;
+      
+      _talker.success('Успешное подключение к серверу');
+      onConnectionStatusChanged?.call('Подключено');
+      
+      // Начинаем прослушивание сообщений
+      _listenForMessages();
+      
+    } catch (e) {
+      _talker.error('Ошибка подключения к серверу: $e');
+      onConnectionStatusChanged?.call('Ошибка подключения: $e');
+      _isConnected = false;
+    }
+  }
+  
+  // Прослушивание входящих сообщений
+  void _listenForMessages() {
+    _webSocket?.listen(
+      (data) {
+        try {
+          _talker.info('Получено сообщение от сервера: $data');
+          
+          // Парсим JSON сообщение
+          final List<dynamic> messages = jsonDecode(data);
+          
+          // Обрабатываем каждое сообщение в массиве
+          for (var message in messages) {
+            if (message is Map<String, dynamic>) {
+              _handleMessage(message);
+            }
+          }
+        } catch (e) {
+          _talker.error('Ошибка обработки сообщения: $e');
+        }
+      },
+      onError: (error) {
+        _talker.error('Ошибка WebSocket: $error');
+        _isConnected = false;
+        onConnectionStatusChanged?.call('Ошибка соединения: $error');
+      },
+      onDone: () {
+        _talker.warning('Соединение с сервером закрыто');
+        _isConnected = false;
+        onConnectionStatusChanged?.call('Отключено');
+      },
+    );
+  }
+  
+  // Обработка входящих сообщений
+  void _handleMessage(Map<String, dynamic> message) {
+    final String? messageId = message['MessageID'] as String?;
+    
+    if (messageId == null) {
+      _talker.warning('Получено сообщение без MessageID: $message');
+      return;
+    }
+    
+    _talker.info('Обработка сообщения: $messageId');
+    
+    switch (messageId) {
+      case 'SERVER_CONFIG':
+        _handleServerConfig(message);
+        break;
+      case 'CONFIG_SERVER_RESPONSE_ACK':
+        _handleConfigServerResponseAck(message);
+        break;
+      case 'CONFIG_SERVER_RESPONSE_NACK':
+        _handleConfigServerResponseNack(message);
+        break;
+      case 'LOGIN_RESPONSE':
+        _handleLoginResponse(message);
+        break;
+      case 'DEVICE_CONTEXT':
+        _handleDeviceContext(message);
+        break;
+      default:
+        _talker.warning('Неизвестный тип сообщения: $messageId');
+    }
+  }
+  
+  // Обработка SERVER_CONFIG сообщения
+  void _handleServerConfig(Map<String, dynamic> message) {
+    _talker.success('Получена конфигурация сервера: $message');
+    onServerConfigReceived?.call(message);
+    
+    // Извлекаем параметры сервера
+    final int? voipPort = message['VoipPort'] as int?;
+    final int? videoPort = message['VideoPort'] as int?;
+    final int? audioSampleRate = message['AudioSampleRate'] as int?;
+    final int? audioFrameSize = message['AudioFrameSize'] as int?;
+    
+    _talker.info('Параметры сервера: VoIP Port=$voipPort, Video Port=$videoPort, Audio Sample Rate=$audioSampleRate, Audio Frame Size=$audioFrameSize');
+    
+    // Генерируем SSRC и создаем конфигурацию устройства
+    final int ssrc = _generateSsrc();
+    final DeviceConfig deviceConfig = _createDeviceConfig(ssrc, voipPort ?? 10000);
+    
+    // Отправляем конфигурацию устройства
+    _sendDeviceConfig(deviceConfig);
+  }
+  
+  // Обработка CONFIG_SERVER_RESPONSE_ACK сообщения
+  void _handleConfigServerResponseAck(Map<String, dynamic> message) {
+    _talker.success('Сервер подтвердил конфигурацию: $message');
+    onConfigServerResponseAck?.call(message);
+    
+    // Отправляем сообщение LOGIN
+    _sendLogin();
+  }
+  
+  // Обработка CONFIG_SERVER_RESPONSE_NACK сообщения
+  void _handleConfigServerResponseNack(Map<String, dynamic> message) {
+    _talker.error('Сервер отклонил конфигурацию: $message');
+    onConfigServerResponseNack?.call(message);
+    
+    final int? responseCode = message['ResponseCode'] as int?;
+    final String? reason = message['Reason'] as String?;
+    
+    _talker.error('Код ошибки: $responseCode, Причина: $reason');
+  }
+  
+  // Обработка LOGIN_RESPONSE сообщения
+  void _handleLoginResponse(Map<String, dynamic> message) {
+    _talker.success('Получен ответ на авторизацию: $message');
+    onLoginResponse?.call(message);
+    
+    final int? response = message['Response'] as int?;
+    final String? userId = message['UserID'] as String?;
+    
+    if (response == 0) {
+      _talker.success('Успешная авторизация. UserID: $userId');
+      onConnectionStatusChanged?.call('Авторизован');
+    } else {
+      _talker.error('Ошибка авторизации. Код: $response');
+      onConnectionStatusChanged?.call('Ошибка авторизации: $response');
+    }
+  }
+  
+  // Обработка DEVICE_CONTEXT сообщения
+  void _handleDeviceContext(Map<String, dynamic> message) {
+    _talker.success('Получен контекст устройства: $message');
+    onDeviceContext?.call(message);
+    
+    final String? networkName = message['NetworkName'] as String?;
+    final int? pingTimeout = message['PingTimeout'] as int?;
+    
+    _talker.info('Подключен к сети: $networkName, Ping Timeout: $pingTimeout ms');
+  }
+  
+  // Отправка конфигурации устройства
+  void _sendDeviceConfig(DeviceConfig deviceConfig) {
+    try {
+      final List<Map<String, dynamic>> message = [deviceConfig.toJson()];
+      final String jsonMessage = jsonEncode(message);
+      
+      _talker.info('Отправка конфигурации устройства: $jsonMessage');
+      _webSocket?.add(jsonMessage);
+    } catch (e) {
+      _talker.error('Ошибка отправки конфигурации устройства: $e');
+    }
+  }
+  
+  // Отправка LOGIN сообщения
+  void _sendLogin() {
+    try {
+      final LoginMessage loginMessage = LoginMessage(messageID: 'LOGIN');
+      final List<Map<String, dynamic>> message = [loginMessage.toJson()];
+      final String jsonMessage = jsonEncode(message);
+      
+      _talker.info('Отправка сообщения LOGIN: $jsonMessage');
+      _webSocket?.add(jsonMessage);
+    } catch (e) {
+      _talker.error('Ошибка отправки сообщения LOGIN: $e');
+    }
+  }
+  
+  // Отключение от сервера
+  void disconnect() {
+    _talker.info('Отключение от сервера');
+    onConnectionStatusChanged?.call('Отключение...');
+    
+    _webSocket?.close();
+    _isConnected = false;
+    
+    _talker.success('Отключено от сервера');
+    onConnectionStatusChanged?.call('Отключено');
+  }
+}
