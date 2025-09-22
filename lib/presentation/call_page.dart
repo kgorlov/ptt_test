@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:ptt_test/services/walkie_fleet_service.dart';
 import 'package:ptt_test/utils/talker.dart';
+import 'package:ptt_test/widgets/audio_visualizer.dart';
 
 class CallPage extends StatefulWidget {
   const CallPage({super.key});
@@ -15,6 +16,9 @@ class _CallPageState extends State<CallPage> {
   
   String _connectionStatus = "Не подключено";
   bool _isConnecting = false;
+  bool _isReceivingVoice = false;
+  double _voiceAmplitude = 0.0;
+  String _pttStatus = "Нет активных вызовов";
   
   @override
   void initState() {
@@ -46,6 +50,31 @@ class _CallPageState extends State<CallPage> {
     
     _walkieFleetService.onDeviceContext = (message) {
       _talker.info("Получен контекст устройства: $message");
+    };
+    
+    // Обработчик активности голоса
+    _walkieFleetService.onVoiceActivity = (amplitude) {
+      setState(() {
+        _isReceivingVoice = amplitude > 0.01; // Порог активности
+        _voiceAmplitude = amplitude;
+      });
+      
+      // Автоматически сбрасываем состояние через короткое время
+      Future.delayed(const Duration(milliseconds: 100), () {
+        if (mounted) {
+          setState(() {
+            _isReceivingVoice = false;
+            _voiceAmplitude = 0.0;
+          });
+        }
+      });
+    };
+    
+    // Обработчик статуса PTT
+    _walkieFleetService.onPttStatusChanged = (status) {
+      setState(() {
+        _pttStatus = status;
+      });
     };
   }
   
@@ -128,6 +157,62 @@ class _CallPageState extends State<CallPage> {
                           ),
                         ),
                       ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            
+            const SizedBox(height: 20),
+            
+            // Статус PTT
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      "Статус вызова",
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      _pttStatus,
+                      style: const TextStyle(fontSize: 14),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            
+            const SizedBox(height: 20),
+            
+            // Визуализатор голоса
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      "Активность голоса",
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    AudioVisualizer(
+                      isReceiving: _isReceivingVoice,
+                      amplitude: _voiceAmplitude,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      _isReceivingVoice 
+                        ? "Получение голосовых данных..." 
+                        : "Нет активности",
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: _isReceivingVoice ? Colors.blue : Colors.grey,
+                      ),
                     ),
                   ],
                 ),

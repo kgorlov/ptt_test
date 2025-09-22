@@ -3,7 +3,9 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:async';
 import 'package:ptt_test/models/device_config.dart';
+import 'package:ptt_test/models/voice_packet.dart';
 import 'package:ptt_test/utils/talker.dart';
+import 'package:ptt_test/utils/voice_decoder.dart';
 
 class WalkieFleetService {
   static const String _serverUrl = 'ws://wfleet-inline.a505.ru:9997';
@@ -25,6 +27,8 @@ class WalkieFleetService {
   Function(Map<String, dynamic>)? onLoginResponse;
   Function(Map<String, dynamic>)? onDeviceContext;
   Function(String)? onConnectionStatusChanged;
+  Function(double)? onVoiceActivity; // Callback для активности голоса
+  Function(String)? onPttStatusChanged; // Callback для статуса PTT
 
   bool get isConnected => _isConnected;
 
@@ -158,6 +162,12 @@ class WalkieFleetService {
       case 'PING':
         _handlePing(message);
         break;
+      case 'VOICE_PACKET':
+        _handleVoicePacket(message);
+        break;
+      case 'PTT_CONTROL':
+        _handlePttControl(message);
+        break;
       default:
         _talker.warning('Неизвестный тип сообщения: $messageId');
     }
@@ -257,6 +267,88 @@ class WalkieFleetService {
     _talker.success('PING обработан, соединение активно');
   }
 
+  // Обработка PTT_CONTROL сообщений
+  void _handlePttControl(Map<String, dynamic> message) {
+    try {
+      final int? control = message['Control'] as int?;
+      final String? sourceName = message['SourceName'] as String?;
+      final String? targetName = message['TargetName'] as String?;
+      
+      _talker.info('Получено PTT_CONTROL сообщение: Control=$control, Source=$sourceName, Target=$targetName');
+      
+      if (control != null) {
+        String statusMessage = "";
+        
+        switch (control) {
+          case 0: // VOICE_PRIVATE_BEGIN
+            statusMessage = 'Начало приватного вызова от $sourceName';
+            _talker.info(statusMessage);
+            break;
+          case 1: // VOICE_PRIVATE_PRESSED
+            statusMessage = 'PTT нажата в приватном вызове от $sourceName';
+            _talker.info(statusMessage);
+            break;
+          case 2: // VOICE_PRIVATE_RELEASED
+            statusMessage = 'PTT отпущена в приватном вызове от $sourceName';
+            _talker.info(statusMessage);
+            break;
+          case 3: // VOICE_PRIVATE_END
+            statusMessage = 'Завершение приватного вызова от $sourceName';
+            _talker.info(statusMessage);
+            break;
+          case 4: // VOICE_GROUP_BEGIN
+            statusMessage = 'Начало группового вызова от $sourceName к $targetName';
+            _talker.info(statusMessage);
+            break;
+          case 5: // VOICE_GROUP_PRESSED
+            statusMessage = 'PTT нажата в групповом вызове от $sourceName к $targetName';
+            _talker.info(statusMessage);
+            break;
+          case 6: // VOICE_GROUP_RELEASED
+            statusMessage = 'PTT отпущена в групповом вызове от $sourceName к $targetName';
+            _talker.info(statusMessage);
+            break;
+          case 7: // VOICE_GROUP_END
+            statusMessage = 'Завершение группового вызова от $sourceName к $targetName';
+            _talker.info(statusMessage);
+            break;
+          case 9: // VOICE_PRIVATE_ENTER
+            statusMessage = 'Устройство вошло в приватный вызов от $sourceName';
+            _talker.info(statusMessage);
+            break;
+          case 10: // VOICE_GROUP_ENTER
+            statusMessage = 'Устройство вошло в групповой вызов от $sourceName к $targetName';
+            _talker.info(statusMessage);
+            break;
+          default:
+            statusMessage = 'Неизвестный тип контроля PTT: $control';
+            _talker.warning(statusMessage);
+        }
+        
+        // Обновляем статус PTT в UI
+        onPttStatusChanged?.call(statusMessage);
+      }
+    } catch (e) {
+      _talker.error('Ошибка обработки PTT_CONTROL сообщения: $e');
+    }
+  }
+
+  // Обработка голосовых пакетов
+  void _handleVoicePacket(Map<String, dynamic> message) {
+    try {
+      _talker.info('Получен голосовой пакет: ${message['MessageID']}');
+      
+      // Создаем объект голосового пакета
+      final voicePacket = VoicePacket.fromJson(message);
+      
+      // Обрабатываем голосовые данные
+      _processVoiceData(voicePacket);
+      
+    } catch (e) {
+      _talker.error('Ошибка обработки голосового пакета: $e');
+    }
+  }
+
   // Сброс таймера PING
   void _resetPingTimer() {
     _pingTimer?.cancel();
@@ -306,4 +398,39 @@ class WalkieFleetService {
     _talker.success('Отключено от сервера');
     onConnectionStatusChanged?.call('Отключено');
   }
+  
+  // Обработка голосовых данных
+  void _processVoiceData(VoicePacket voicePacket) {
+    try {
+      _talker.info('Обработка голосовых данных, длина: ${voicePacket.data.length}');
+      
+      // Декодируем голосовые данные
+      final pcmData = VoiceDecoder.processVoicePacket(voicePacket.data);
+      
+      // Вычисляем амплитуду для визуализации
+      double amplitude = 0.0;
+      if (pcmData.isNotEmpty) {
+        // Находим максимальное значение в сигнале
+        int maxValue = 0;
+        for (int i = 0; i < pcmData.length; i++) {
+          final absValue = pcmData[i].abs();
+          if (absValue > maxValue) {
+            maxValue = absValue;
+          }
+        }
+        
+        // Нормализуем амплитуду (0.0 - 1.0)
+        amplitude = maxValue / 32768.0;
+      }
+      
+      // Вызываем callback для визуализации
+      onVoiceActivity?.call(amplitude);
+      
+      _talker.info('Голосовой пакет обработан, амплитуда: $amplitude');
+      
+    } catch (e) {
+      _talker.error('Ошибка обработки голосовых данных: $e');
+    }
+  }
+
 }
