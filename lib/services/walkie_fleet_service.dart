@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:async';
 import 'package:ptt_test/models/device_config.dart';
 import 'package:ptt_test/utils/talker.dart';
 
@@ -12,6 +13,10 @@ class WalkieFleetService {
   WebSocket? _webSocket;
   bool _isConnected = false;
   final Talker _talker = Talker();
+  
+  // Таймер для отслеживания PING сообщений
+  Timer? _pingTimer;
+  int _pingTimeout = 30000; // По умолчанию 30 секунд
 
   // Callbacks для обработки различных событий
   Function(Map<String, dynamic>)? onServerConfigReceived;
@@ -118,6 +123,7 @@ class WalkieFleetService {
         _talker.warning('Соединение с сервером закрыто');
         _isConnected = false;
         onConnectionStatusChanged?.call('Отключено');
+        _resetPingTimer();
       },
     );
   }
@@ -148,6 +154,9 @@ class WalkieFleetService {
         break;
       case 'DEVICE_CONTEXT':
         _handleDeviceContext(message);
+        break;
+      case 'PING':
+        _handlePing(message);
         break;
       default:
         _talker.warning('Неизвестный тип сообщения: $messageId');
@@ -225,9 +234,37 @@ class WalkieFleetService {
     final String? networkName = message['NetworkName'] as String?;
     final int? pingTimeout = message['PingTimeout'] as int?;
 
+    // Устанавливаем таймаут для PING сообщений
+    if (pingTimeout != null) {
+      _pingTimeout = pingTimeout;
+      _talker.info('Установлен таймаут PING: $_pingTimeout ms');
+    }
+
     _talker.info(
       'Подключен к сети: $networkName, Ping Timeout: $pingTimeout ms',
     );
+  }
+
+  // Обработка PING сообщения
+  void _handlePing(Map<String, dynamic> message) {
+    _talker.info('Получено PING сообщение от сервера: $message');
+    
+    // Сбросим таймер, так как мы получили PING
+    _resetPingTimer();
+    
+    // Отправим PONG ответ (в данном случае просто логируем, 
+    // так как протокол не требует явного ответа на PING)
+    _talker.success('PING обработан, соединение активно');
+  }
+
+  // Сброс таймера PING
+  void _resetPingTimer() {
+    _pingTimer?.cancel();
+    _pingTimer = Timer(Duration(milliseconds: _pingTimeout), () {
+      _talker.warning('Таймаут PING: не получено сообщений в течение ${_pingTimeout}ms');
+      _talker.warning('Возможно, соединение потеряно. Рекомендуется переподключиться.');
+      // Здесь можно добавить автоматическое переподключение
+    });
   }
 
   // Отправка конфигурации устройства
@@ -262,6 +299,7 @@ class WalkieFleetService {
     _talker.info('Отключение от сервера');
     onConnectionStatusChanged?.call('Отключение...');
 
+    _resetPingTimer();
     _webSocket?.close();
     _isConnected = false;
 
