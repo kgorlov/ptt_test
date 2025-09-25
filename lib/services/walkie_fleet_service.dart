@@ -4,21 +4,28 @@ import 'dart:math';
 import 'dart:async';
 import 'package:ptt_test/models/device_config.dart';
 import 'package:ptt_test/models/voice_packet.dart';
+import 'package:ptt_test/utils/audio_player.dart';
 import 'package:ptt_test/utils/talker.dart';
 import 'package:ptt_test/utils/voice_decoder.dart';
+import 'package:ptt_test/utils/rtp_sender.dart';
 
 class WalkieFleetService {
-  static const String _serverUrl = 'ws://wfleet-inline.a505.ru:9997';
+  static const String _serverUrl = 'wss://wfleet-inline.a505.ru:9997';
   static const String _login = 'user7';
   static const String _password = 'user7';
 
   WebSocket? _webSocket;
   bool _isConnected = false;
   final Talker _talker = Talker();
-  
+
   // Таймер для отслеживания PING сообщений
   Timer? _pingTimer;
   int _pingTimeout = 30000; // По умолчанию 30 секунд
+
+  // Параметры для RTP передачи
+  int? _serverVoipPort;
+  String? _currentCallId;
+  int? _ssrc;
 
   // Callbacks для обработки различных событий
   Function(Map<String, dynamic>)? onServerConfigReceived;
@@ -188,8 +195,15 @@ class WalkieFleetService {
       'Параметры сервера: VoIP Port=$voipPort, Video Port=$videoPort, Audio Sample Rate=$audioSampleRate, Audio Frame Size=$audioFrameSize',
     );
 
+    // Сохраняем VoIP порт для использования в RTP
+    if (voipPort != null) {
+      _serverVoipPort = voipPort;
+    }
+
     // Генерируем SSRC и создаем конфигурацию устройства
     final int ssrc = _generateSsrc();
+    _ssrc = ssrc; // Сохраняем SSRC для использования в RTP
+
     final DeviceConfig deviceConfig = _createDeviceConfig(
       ssrc,
       voipPort ?? 10000,
@@ -258,11 +272,11 @@ class WalkieFleetService {
   // Обработка PING сообщения
   void _handlePing(Map<String, dynamic> message) {
     _talker.info('Получено PING сообщение от сервера: $message');
-    
+
     // Сбросим таймер, так как мы получили PING
     _resetPingTimer();
-    
-    // Отправим PONG ответ (в данном случае просто логируем, 
+
+    // Отправим PONG ответ (в данном случае просто логируем,
     // так как протокол не требует явного ответа на PING)
     _talker.success('PING обработан, соединение активно');
   }
@@ -273,20 +287,29 @@ class WalkieFleetService {
       final int? control = message['Control'] as int?;
       final String? sourceName = message['SourceName'] as String?;
       final String? targetName = message['TargetName'] as String?;
-      
-      _talker.info('Получено PTT_CONTROL сообщение: Control=$control, Source=$sourceName, Target=$targetName');
-      
+      final String? sourceId = message['SourceID'] as String?;
+      final String? targetId = message['TargetID'] as String?;
+      final String? callId = message['CallID'] as String?;
+
+      _talker.info(
+        'Получено PTT_CONTROL сообщение: Control=$control, Source=$sourceName, Target=$targetName',
+      );
+
       if (control != null) {
         String statusMessage = "";
-        
+
         switch (control) {
           case 0: // VOICE_PRIVATE_BEGIN
             statusMessage = 'Начало приватного вызова от $sourceName';
             _talker.info(statusMessage);
+            // Отправляем PTT_RESPONSE для подтверждения входящего вызова
+            _sendPttResponse(sourceId, 0); // 0 - тип приватного вызова
             break;
           case 1: // VOICE_PRIVATE_PRESSED
             statusMessage = 'PTT нажата в приватном вызове от $sourceName';
             _talker.info(statusMessage);
+            // Отправляем пустой RTP пакет для получения голоса
+            _sendEmptyRtpPacket();
             break;
           case 2: // VOICE_PRIVATE_RELEASED
             statusMessage = 'PTT отпущена в приватном вызове от $sourceName';
@@ -297,34 +320,51 @@ class WalkieFleetService {
             _talker.info(statusMessage);
             break;
           case 4: // VOICE_GROUP_BEGIN
-            statusMessage = 'Начало группового вызова от $sourceName к $targetName';
+            statusMessage =
+                'Начало группового вызова от $sourceName к $targetName';
             _talker.info(statusMessage);
             break;
           case 5: // VOICE_GROUP_PRESSED
-            statusMessage = 'PTT нажата в групповом вызове от $sourceName к $targetName';
+            statusMessage =
+                'PTT нажата в групповом вызове от $sourceName к $targetName';
             _talker.info(statusMessage);
+            // Отправляем пустой RTP пакет для получения голоса
+            _sendEmptyRtpPacket();
             break;
           case 6: // VOICE_GROUP_RELEASED
-            statusMessage = 'PTT отпущена в групповом вызове от $sourceName к $targetName';
+            statusMessage =
+                'PTT отпущена в групповом вызове от $sourceName к $targetName';
             _talker.info(statusMessage);
             break;
           case 7: // VOICE_GROUP_END
-            statusMessage = 'Завершение группового вызова от $sourceName к $targetName';
+            statusMessage =
+                'Завершение группового вызова от $sourceName к $targetName';
             _talker.info(statusMessage);
             break;
           case 9: // VOICE_PRIVATE_ENTER
             statusMessage = 'Устройство вошло в приватный вызов от $sourceName';
             _talker.info(statusMessage);
+            if (callId != null) {
+              _currentCallId = callId;
+            }
+            // Отправляем пустой RTP пакет для получения голоса
+            _sendEmptyRtpPacket();
             break;
           case 10: // VOICE_GROUP_ENTER
-            statusMessage = 'Устройство вошло в групповой вызов от $sourceName к $targetName';
+            statusMessage =
+                'Устройство вошло в групповой вызов от $sourceName к $targetName';
             _talker.info(statusMessage);
+            if (callId != null) {
+              _currentCallId = callId;
+            }
+            // Отправляем пустой RTP пакет для получения голоса
+            _sendEmptyRtpPacket();
             break;
           default:
             statusMessage = 'Неизвестный тип контроля PTT: $control';
             _talker.warning(statusMessage);
         }
-        
+
         // Обновляем статус PTT в UI
         onPttStatusChanged?.call(statusMessage);
       }
@@ -337,13 +377,12 @@ class WalkieFleetService {
   void _handleVoicePacket(Map<String, dynamic> message) {
     try {
       _talker.info('Получен голосовой пакет: ${message['MessageID']}');
-      
+
       // Создаем объект голосового пакета
       final voicePacket = VoicePacket.fromJson(message);
-      
+
       // Обрабатываем голосовые данные
       _processVoiceData(voicePacket);
-      
     } catch (e) {
       _talker.error('Ошибка обработки голосового пакета: $e');
     }
@@ -353,8 +392,12 @@ class WalkieFleetService {
   void _resetPingTimer() {
     _pingTimer?.cancel();
     _pingTimer = Timer(Duration(milliseconds: _pingTimeout), () {
-      _talker.warning('Таймаут PING: не получено сообщений в течение ${_pingTimeout}ms');
-      _talker.warning('Возможно, соединение потеряно. Рекомендуется переподключиться.');
+      _talker.warning(
+        'Таймаут PING: не получено сообщений в течение ${_pingTimeout}ms',
+      );
+      _talker.warning(
+        'Возможно, соединение потеряно. Рекомендуется переподключиться.',
+      );
       // Здесь можно добавить автоматическое переподключение
     });
   }
@@ -369,6 +412,26 @@ class WalkieFleetService {
       _webSocket?.add(jsonMessage);
     } catch (e) {
       _talker.error('Ошибка отправки конфигурации устройства: $e');
+    }
+  }
+
+  // Отправка PTT_RESPONSE сообщения для подтверждения входящего вызова
+  void _sendPttResponse(String? destination, int type) {
+    try {
+      final pttResponse = {
+        'MessageID': 'PTT_RESPONSE',
+        'Destination': destination,
+        'Type': type,
+        'Response': 0, // 0 = OK (подтверждение вызова)
+      };
+
+      final List<Map<String, dynamic>> message = [pttResponse];
+      final String jsonMessage = jsonEncode(message);
+
+      _talker.info('Отправка PTT_RESPONSE: $jsonMessage');
+      _webSocket?.add(jsonMessage);
+    } catch (e) {
+      _talker.error('Ошибка отправки PTT_RESPONSE: $e');
     }
   }
 
@@ -398,15 +461,17 @@ class WalkieFleetService {
     _talker.success('Отключено от сервера');
     onConnectionStatusChanged?.call('Отключено');
   }
-  
+
   // Обработка голосовых данных
-  void _processVoiceData(VoicePacket voicePacket) {
+  void _processVoiceData(VoicePacket voicePacket) async {
     try {
-      _talker.info('Обработка голосовых данных, длина: ${voicePacket.data.length}');
-      
+      _talker.info(
+        'Обработка голосовых данных, длина: ${voicePacket.data.length}',
+      );
+
       // Декодируем голосовые данные
       final pcmData = VoiceDecoder.processVoicePacket(voicePacket.data);
-      
+
       // Вычисляем амплитуду для визуализации
       double amplitude = 0.0;
       if (pcmData.isNotEmpty) {
@@ -418,19 +483,46 @@ class WalkieFleetService {
             maxValue = absValue;
           }
         }
-        
+
         // Нормализуем амплитуду (0.0 - 1.0)
         amplitude = maxValue / 32768.0;
+
+        // Инициализируем и воспроизводим аудио данные
+        await VoicePlayer.initialize();
+        VoicePlayer.playPcmData(pcmData);
       }
-      
+
       // Вызываем callback для визуализации
       onVoiceActivity?.call(amplitude);
-      
+
       _talker.info('Голосовой пакет обработан, амплитуда: $amplitude');
-      
     } catch (e) {
       _talker.error('Ошибка обработки голосовых данных: $e');
     }
   }
 
+  // Отправка пустого RTP пакета для получения голоса
+  void _sendEmptyRtpPacket() {
+    try {
+      if (_serverVoipPort != null && _ssrc != null) {
+        // Извлекаем IP-адрес из URL сервера
+        final uri = Uri.parse(_serverUrl);
+        final serverAddress = uri.host;
+
+        // Инициализируем RTP сокет с SSRC
+        RtpSender.initialize(_ssrc!);
+
+        // Отправляем пустой RTP пакет
+        RtpSender.sendEmptyRtpPacket(serverAddress, _serverVoipPort!);
+
+        _talker.info('Отправлен пустой RTP пакет для получения голоса');
+      } else {
+        _talker.warning(
+          'Не удалось отправить пустой RTP пакет: отсутствуют SSRC или VoIP порт',
+        );
+      }
+    } catch (e) {
+      _talker.error('Ошибка отправки пустого RTP пакета: $e');
+    }
+  }
 }
