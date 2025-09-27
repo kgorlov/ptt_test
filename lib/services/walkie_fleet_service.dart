@@ -21,11 +21,16 @@ class WalkieFleetService {
   // Таймер для отслеживания PING сообщений
   Timer? _pingTimer;
   int _pingTimeout = 30000; // По умолчанию 30 секунд
-
+  
   // Параметры для RTP передачи
   int? _serverVoipPort;
   String? _currentCallId;
   int? _ssrc;
+  
+  // Аудио параметры из конфигурации сервера
+  int? _audioBitRate;
+  int? _audioSampleRate;
+  int? _audioFrameSize;
 
   // Callbacks для обработки различных событий
   Function(Map<String, dynamic>)? onServerConfigReceived;
@@ -180,7 +185,7 @@ class WalkieFleetService {
     }
   }
 
-  // Обработка SERVER_CONFIG сообщения
+    // Обработка SERVER_CONFIG сообщения
   void _handleServerConfig(Map<String, dynamic> message) {
     _talker.success('Получена конфигурация сервера: $message');
     onServerConfigReceived?.call(message);
@@ -188,11 +193,12 @@ class WalkieFleetService {
     // Извлекаем параметры сервера
     final int? voipPort = message['VoipPort'] as int?;
     final int? videoPort = message['VideoPort'] as int?;
+    final int? audioBitRate = message['AudioBitRate'] as int?;
     final int? audioSampleRate = message['AudioSampleRate'] as int?;
     final int? audioFrameSize = message['AudioFrameSize'] as int?;
 
     _talker.info(
-      'Параметры сервера: VoIP Port=$voipPort, Video Port=$videoPort, Audio Sample Rate=$audioSampleRate, Audio Frame Size=$audioFrameSize',
+      'Параметры сервера: VoIP Port=$voipPort, Video Port=$videoPort, Audio Bit Rate=$audioBitRate, Audio Sample Rate=$audioSampleRate, Audio Frame Size=$audioFrameSize',
     );
 
     // Сохраняем VoIP порт для использования в RTP
@@ -200,10 +206,21 @@ class WalkieFleetService {
       _serverVoipPort = voipPort;
     }
 
+    // Сохраняем аудио параметры для использования в обработке голоса
+    if (audioBitRate != null) {
+      _audioBitRate = audioBitRate;
+    }
+    if (audioSampleRate != null) {
+      _audioSampleRate = audioSampleRate;
+    }
+    if (audioFrameSize != null) {
+      _audioFrameSize = audioFrameSize;
+    }
+
     // Генерируем SSRC и создаем конфигурацию устройства
     final int ssrc = _generateSsrc();
     _ssrc = ssrc; // Сохраняем SSRC для использования в RTP
-
+    
     final DeviceConfig deviceConfig = _createDeviceConfig(
       ssrc,
       voipPort ?? 10000,
