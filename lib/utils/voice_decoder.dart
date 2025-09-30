@@ -3,13 +3,22 @@ import 'dart:convert';
 
 /// Утилита для декодирования голосовых данных из различных форматов в PCM
 class VoiceDecoder {
+  /// Коэффициенты для декодирования Mu-law (из Kotlin реализации)
+  static const List<int> k = [
+    1, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7
+  ];
+  
+  /// Смещения для декодирования Mu-law (из Kotlin реализации)
+  static const List<int> m = [0, 132, 396, 924, 1980, 4092, 8316, 16764];
+
   /// Декодирует один байт из формата Mu-law в PCM
   static int decodeMuLaw(int byte) {
-    final a = byte ^ 0x55;
+    final a = (~byte) & 0xFF; // equivalent to byte.inv().toInt() and 0xFF in Kotlin
     final segment = (a & 0x70) >> 4;
-    final t = ((a & 0x0F) << 4) + 8;
-    final pcm = segment >= 1 ? t << segment : t;
-    return (a & 0x80) == 0 ? pcm : -pcm;
+    final t = m[segment] + ((a & 0x0F) << (segment + 3));
+    return (a & 0x80) == 0 ? t : -t;
   }
 
   /// Декодирует массив байтов из формата Mu-law в PCM

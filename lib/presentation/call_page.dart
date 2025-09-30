@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:ptt_test/services/walkie_fleet_service.dart';
 import 'package:ptt_test/utils/talker.dart';
 import 'package:ptt_test/widgets/audio_visualizer.dart';
+import 'package:ptt_test/utils/audio_player.dart';
 
 class CallPage extends StatefulWidget {
   const CallPage({super.key});
@@ -13,17 +14,17 @@ class CallPage extends StatefulWidget {
 class _CallPageState extends State<CallPage> {
   final WalkieFleetService _walkieFleetService = WalkieFleetService();
   final Talker _talker = Talker();
-  
+
   String _connectionStatus = "Не подключено";
   bool _isConnecting = false;
   bool _isReceivingVoice = false;
   double _voiceAmplitude = 0.0;
   String _pttStatus = "Нет активных вызовов";
-  
+
   @override
   void initState() {
     super.initState();
-    
+
     // Устанавливаем обработчики событий сервиса
     _walkieFleetService.onConnectionStatusChanged = (status) {
       setState(() {
@@ -31,34 +32,34 @@ class _CallPageState extends State<CallPage> {
         _isConnecting = status == "Подключение...";
       });
     };
-    
+
     _walkieFleetService.onServerConfigReceived = (message) {
       _talker.info("Получена конфигурация сервера: $message");
     };
-    
+
     _walkieFleetService.onConfigServerResponseAck = (message) {
       _talker.success("Сервер подтвердил конфигурацию: $message");
     };
-    
+
     _walkieFleetService.onConfigServerResponseNack = (message) {
       _talker.error("Сервер отклонил конфигурацию: $message");
     };
-    
+
     _walkieFleetService.onLoginResponse = (message) {
       _talker.info("Получен ответ на авторизацию: $message");
     };
-    
+
     _walkieFleetService.onDeviceContext = (message) {
       _talker.info("Получен контекст устройства: $message");
     };
-    
+
     // Обработчик активности голоса
     _walkieFleetService.onVoiceActivity = (amplitude) {
       setState(() {
         _isReceivingVoice = amplitude > 0.01; // Порог активности
         _voiceAmplitude = amplitude;
       });
-      
+
       // Автоматически сбрасываем состояние через короткое время
       Future.delayed(const Duration(milliseconds: 100), () {
         if (mounted) {
@@ -69,7 +70,7 @@ class _CallPageState extends State<CallPage> {
         }
       });
     };
-    
+
     // Обработчик статуса PTT
     _walkieFleetService.onPttStatusChanged = (status) {
       setState(() {
@@ -77,7 +78,7 @@ class _CallPageState extends State<CallPage> {
       });
     };
   }
-  
+
   // Подключение к серверу
   void _connectToServer() async {
     if (!_walkieFleetService.isConnected) {
@@ -86,7 +87,7 @@ class _CallPageState extends State<CallPage> {
       _talker.info("Уже подключено к серверу");
     }
   }
-  
+
   // Отключение от сервера
   void _disconnectFromServer() {
     if (_walkieFleetService.isConnected) {
@@ -95,15 +96,15 @@ class _CallPageState extends State<CallPage> {
       _talker.info("Нет активного соединения");
     }
   }
-  
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: const Text("Тест PTT WalkieFleet"),
-        backgroundColor: _walkieFleetService.isConnected 
-          ? Colors.green 
-          : (_isConnecting ? Colors.orange : Colors.red),
+        backgroundColor: _walkieFleetService.isConnected
+            ? Colors.green
+            : (_isConnecting ? Colors.orange : Colors.red),
       ),
       body: Padding(
         padding: const EdgeInsets.all(16.0),
@@ -120,16 +121,19 @@ class _CallPageState extends State<CallPage> {
                   children: [
                     const Text(
                       "Статус подключения",
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                     const SizedBox(height: 8),
                     Text(
                       _connectionStatus,
                       style: TextStyle(
                         fontSize: 16,
-                        color: _walkieFleetService.isConnected 
-                          ? Colors.green 
-                          : (_isConnecting ? Colors.orange : Colors.red),
+                        color: _walkieFleetService.isConnected
+                            ? Colors.green
+                            : (_isConnecting ? Colors.orange : Colors.red),
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -147,9 +151,9 @@ class _CallPageState extends State<CallPage> {
                         const SizedBox(width: 16),
                         Expanded(
                           child: ElevatedButton(
-                            onPressed: _walkieFleetService.isConnected 
-                              ? _disconnectFromServer 
-                              : null,
+                            onPressed: _walkieFleetService.isConnected
+                                ? _disconnectFromServer
+                                : null,
                             style: ElevatedButton.styleFrom(
                               backgroundColor: Colors.red,
                             ),
@@ -162,9 +166,9 @@ class _CallPageState extends State<CallPage> {
                 ),
               ),
             ),
-            
+
             const SizedBox(height: 20),
-            
+
             // Статус PTT
             Card(
               child: Padding(
@@ -174,20 +178,20 @@ class _CallPageState extends State<CallPage> {
                   children: [
                     const Text(
                       "Статус вызова",
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                     const SizedBox(height: 8),
-                    Text(
-                      _pttStatus,
-                      style: const TextStyle(fontSize: 14),
-                    ),
+                    Text(_pttStatus, style: const TextStyle(fontSize: 14)),
                   ],
                 ),
               ),
             ),
-            
+
             const SizedBox(height: 20),
-            
+
             // Визуализатор голоса
             Card(
               child: Padding(
@@ -197,7 +201,10 @@ class _CallPageState extends State<CallPage> {
                   children: [
                     const Text(
                       "Активность голоса",
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                     const SizedBox(height: 8),
                     AudioVisualizer(
@@ -206,9 +213,9 @@ class _CallPageState extends State<CallPage> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      _isReceivingVoice 
-                        ? "Получение голосовых данных..." 
-                        : "Нет активности",
+                      _isReceivingVoice
+                          ? "Получение голосовых данных..."
+                          : "Нет активности",
                       style: TextStyle(
                         fontSize: 14,
                         color: _isReceivingVoice ? Colors.blue : Colors.grey,
@@ -218,23 +225,25 @@ class _CallPageState extends State<CallPage> {
                 ),
               ),
             ),
-            
+
             const SizedBox(height: 20),
-            
+
             // Кнопка вызова
             ElevatedButton.icon(
               onPressed: _walkieFleetService.isConnected
-                ? () {
-                    _talker.info("Кнопка вызова нажата");
-                    // Здесь будет логика вызова
-                  }
-                : null,
+                  ? () async {
+                      _talker.info("Кнопка вызова нажата");
+                      // Воспроизвести beep
+                      await VoicePlayer.playTestBeep();
+                      // Здесь будет логика вызова
+                    }
+                  : null,
               icon: const Icon(Icons.call),
               label: const Text("Позвонить User7"),
             ),
-            
+
             const SizedBox(height: 20),
-            
+
             // Лог сообщений
             const Text(
               "Лог сообщений",

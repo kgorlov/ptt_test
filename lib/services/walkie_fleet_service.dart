@@ -21,12 +21,12 @@ class WalkieFleetService {
   // Таймер для отслеживания PING сообщений
   Timer? _pingTimer;
   int _pingTimeout = 30000; // По умолчанию 30 секунд
-  
+
   // Параметры для RTP передачи
   int? _serverVoipPort;
   String? _currentCallId;
   int? _ssrc;
-  
+
   // Аудио параметры из конфигурации сервера
   int? _audioBitRate;
   int? _audioSampleRate;
@@ -185,8 +185,8 @@ class WalkieFleetService {
     }
   }
 
-    // Обработка SERVER_CONFIG сообщения
-  void _handleServerConfig(Map<String, dynamic> message) {
+  // Обработка SERVER_CONFIG сообщения
+  Future<void> _handleServerConfig(Map<String, dynamic> message) async {
     _talker.success('Получена конфигурация сервера: $message');
     onServerConfigReceived?.call(message);
 
@@ -217,10 +217,16 @@ class WalkieFleetService {
       _audioFrameSize = audioFrameSize;
     }
 
+    // Инициализируем аудиоплеер с параметрами сервера
+    await VoicePlayer.initialize(
+      sampleRate: audioSampleRate,
+      frameSize: audioFrameSize,
+    );
+
     // Генерируем SSRC и создаем конфигурацию устройства
     final int ssrc = _generateSsrc();
     _ssrc = ssrc; // Сохраняем SSRC для использования в RTP
-    
+
     final DeviceConfig deviceConfig = _createDeviceConfig(
       ssrc,
       voipPort ?? 10000,
@@ -492,7 +498,7 @@ class WalkieFleetService {
       // Вычисляем амплитуду для визуализации
       double amplitude = 0.0;
       if (pcmData.isNotEmpty) {
-        // Находим максимальное значение в сигнале
+        // Для визуализации используем raw PCM
         int maxValue = 0;
         for (int i = 0; i < pcmData.length; i++) {
           final absValue = pcmData[i].abs();
@@ -500,12 +506,9 @@ class WalkieFleetService {
             maxValue = absValue;
           }
         }
-
-        // Нормализуем амплитуду (0.0 - 1.0)
         amplitude = maxValue / 32768.0;
 
-        // Инициализируем и воспроизводим аудио данные
-        await VoicePlayer.initialize();
+        // Воспроизводим аудио данные (без повторной инициализации)
         VoicePlayer.playPcmData(pcmData);
       }
 
